@@ -69,7 +69,7 @@ Split the work into **blocks**. Each block names the files it owns, what it depe
 How to call:
 
 - Opus: native `Agent` with `model: "opus"` and `effort` from the table.
-- DeepSeek: `delegate_task` (another provider). Call `orchestrator_capabilities` once first, then target provider `opencode`, model `opencode/deepseek-v4.1-flash`, option `variant: max`. If it is unavailable, try `opencode-go/deepseek-v4.1-flash`, then fall back to Opus medium and note it in the report.
+- DeepSeek: `delegate_task` (another provider). Call `orchestrator_capabilities` once first, then target provider instance `opencode`, model `opencode-go/deepseek-v4.1-flash`, option `variant: max`. Never use `opencode/deepseek-*`. If it is unavailable, fall back to Opus medium and note it in the report.
 
 Every worker starts blind, so its prompt carries:
 
@@ -77,7 +77,7 @@ Every worker starts blind, so its prompt carries:
 - the files it owns and what it must not touch;
 - the guardrails;
 - its done criterion and validation command;
-- the reply format: files changed, validation evidence, assumptions.
+- the reply format: `PASS`, `ISSUES` or `BLOCKED` first, then files changed, validation evidence, assumptions. A worker that can prove a defect reports `ISSUES` and lists every defect it can prove, not only the first.
 
 Workers decide on their own without asking, start no workers of their own, and leave memory writes to you.
 
@@ -86,6 +86,7 @@ _Lean:_ prefer doing a block yourself over briefing a worker when the brief woul
 ## 6. Verify and close
 
 1. **Per block:** run its validation and read the diff yourself before integrating. A worker's report is a claim, not evidence.
+   A report without the validation evidence its brief asked for gets the worker respawned once. After a second miss, mark the block a **gap**: do it yourself or list it in the report. A gap never counts as done.
 2. **Final:** run the full done criteria from the brief. Send the whole diff to DeepSeek for adversarial review. Confirm each finding (reproduce it, or have a second worker check it) before fixing. Repeat until clean, at most 3 rounds (_lean:_ 1).
    When the user asks for Trident, it replaces this review: invoke the `trident-converge` skill on the diff instead, and keep step 1 as is.
 3. **Record:** decisions made during implementation go where the brief's decisions live (spec, ADR, or ai-memory page).

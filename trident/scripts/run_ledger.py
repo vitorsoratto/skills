@@ -25,7 +25,6 @@ trident-eval) accept only envelopes whose signature verifies.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import hmac
 import json
@@ -38,9 +37,16 @@ import time
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, ContextManager, Iterator
 
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    import ctypes
+    import msvcrt
+else:
+    import fcntl
 
 ATTESTATION_SCHEMA = "trident-attestation-v1"
 GATE_ORDER = ("context", "plan", "prove", "replay")
@@ -78,15 +84,29 @@ def ledger_dir(run_dir: Path) -> Path:
 
 
 @contextmanager
-def locked(path: Path) -> Iterator[None]:
-    """Serialize appends from parallel Provers writing to the same ledger."""
-    lock_path = path.with_suffix(path.suffix + ".lock")
+def file_lock(lock_path: Path) -> Iterator[None]:
+    """Hold an exclusive lock on a file, waiting as long as another process has it."""
     with open(lock_path, "w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        if not WINDOWS:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        while WINDOWS:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except PermissionError:  # held elsewhere; LK_LOCK would give up after 10 s
+                time.sleep(0.05)
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            if WINDOWS:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def locked(path: Path) -> ContextManager[None]:
+    """Serialize appends from parallel Provers writing to the same ledger."""
+    return file_lock(path.with_suffix(path.suffix + ".lock"))
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -106,6 +126,34 @@ def append_jsonl(path: Path, entry: dict[str, Any]) -> None:
 
 # --- exec -------------------------------------------------------------------
 
+@lru_cache(maxsize=None)
+def git_bash() -> str:
+    """The bash of Git for Windows; a bare "bash" there is WSL's, in System32."""
+    try:
+        exec_path = subprocess.run(["git", "--exec-path"], capture_output=True, encoding="utf-8", check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise RuntimeError(f"Trident needs the bash of Git for Windows, and `git --exec-path` failed: {exc}") from exc
+    for parent in Path(exec_path).parents:
+        if (parent / "bin" / "bash.exe").is_file():
+            return str(parent / "bin" / "bash.exe")
+    raise RuntimeError(f"Trident needs the bash of Git for Windows; no bin/bash.exe above {exec_path}")
+
+
+def shell() -> str:
+    return git_bash() if WINDOWS else "bash"
+
+
+def tree_killer(process: subprocess.Popen) -> Callable[[], Any]:
+    """The call that ends a just-started process and its descendants."""
+    if not WINDOWS:
+        return lambda: os.killpg(process.pid, signal.SIGKILL)
+    kernel32 = ctypes.WinDLL("kernel32")  # a job object: Git bash breaks the parent links `taskkill /T` follows
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    job = ctypes.c_void_p(kernel32.CreateJobObjectW(None, None))
+    assigned = kernel32.AssignProcessToJobObject(job, ctypes.c_void_p(int(process._handle)))
+    return (lambda: kernel32.TerminateJobObject(job, 1)) if assigned else process.kill
+
+
 def run_exec(run_dir: Path, command: str, cwd: Path, label: str, timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
     """Run one shell command, store its combined output, and append a ledger entry."""
     ledger = ledger_dir(run_dir)
@@ -122,14 +170,15 @@ def run_exec(run_dir: Path, command: str, cwd: Path, label: str, timeout: int = 
     timed_out = False
     with open(log_path, "wb") as log:
         process = subprocess.Popen(
-            ["bash", "-c", command], cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+            [shell(), "-c", command], cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
             env={**os.environ, "TRIDENT_EXEC_ID": exec_id}, start_new_session=True,
         )
+        kill_tree = tree_killer(process)
         try:
             exit_code: int | None = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            os.killpg(process.pid, signal.SIGKILL)
+            kill_tree()
             process.wait()
             exit_code = None
     output = log_path.read_bytes()

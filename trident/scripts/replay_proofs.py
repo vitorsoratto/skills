@@ -53,6 +53,8 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_ledger import record_replay, shell  # noqa: E402
 
 SCHEMA_VERSION = "trident-replay-v1"
 EXCERPT_CHARS = 4000
@@ -117,7 +119,7 @@ def text(value: Any) -> str:
 def run_shell(command: str, cwd: Path, timeout: int, side: str) -> dict[str, Any]:
     env = {**os.environ, "TRIDENT_SIDE": side, "CI": os.environ.get("CI", "1"), "PYTHONDONTWRITEBYTECODE": "1"}
     try:
-        result = subprocess.run(["bash", "-c", command], cwd=cwd, text=True, capture_output=True, timeout=timeout, env=env, check=False)
+        result = subprocess.run([shell(), "-c", command], cwd=cwd, text=True, capture_output=True, timeout=timeout, env=env, check=False)
     except subprocess.TimeoutExpired as exc:
         return {"outcome": "timeout", "exit_code": None, "output": text(exc.stdout) + text(exc.stderr)}
     return {"outcome": "pass" if result.returncode == 0 else "fail", "exit_code": result.returncode, "output": result.stdout + result.stderr}
@@ -289,16 +291,12 @@ def main() -> int:
     proofs = data.get("proofs", []) if isinstance(data, dict) else data
     preparer = None
     if args.prepare:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         from prepare_env import prepare as prepare_env  # noqa: PLC0415
 
         def preparer(worktree: Path, cwd: str) -> dict[str, Any]:
             return prepare_env(worktree, cwd, run_dir=args.run_dir)
     report = replay(proofs, args.head_worktree, args.base_worktree, args.proof_root, prepare=preparer)
     if args.run_dir:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from run_ledger import record_replay
-
         record_replay(args.run_dir, proofs, report)
     json.dump(report, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")

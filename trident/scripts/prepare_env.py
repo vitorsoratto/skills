@@ -27,7 +27,6 @@ never modified after the rename.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -39,10 +38,11 @@ import shutil
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, ContextManager
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_ledger import file_lock, run_exec, shell  # noqa: E402
 
 SCHEMA_VERSION = "trident-env-v1"
 DEFAULT_TIMEOUT = 1200
@@ -99,7 +99,7 @@ def shell_prefix(path_prepend: list[str], env: dict[str, str]) -> str:
 
 def default_runner(command: str, cwd: Path, label: str) -> dict[str, Any]:
     try:
-        result = subprocess.run(["bash", "-c", command], cwd=cwd, text=True, capture_output=True, timeout=DEFAULT_TIMEOUT, check=False)
+        result = subprocess.run([shell(), "-c", command], cwd=cwd, text=True, capture_output=True, timeout=DEFAULT_TIMEOUT, check=False)
     except subprocess.TimeoutExpired as exc:
         return {"exit_code": None, "output": f"timeout after {DEFAULT_TIMEOUT}s: {exc}", "exec_id": None}
     return {"exit_code": result.returncode, "output": result.stdout + result.stderr, "exec_id": None}
@@ -107,9 +107,6 @@ def default_runner(command: str, cwd: Path, label: str) -> dict[str, Any]:
 
 def ledger_runner(run_dir: Path) -> Runner:
     """Run install commands through the Run Ledger so the review records them."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from run_ledger import run_exec  # noqa: PLC0415
-
     def run(command: str, cwd: Path, label: str) -> dict[str, Any]:
         entry = run_exec(run_dir, command, cwd, label, timeout=DEFAULT_TIMEOUT)
         output = (Path(run_dir) / entry["output_path"]).read_text(encoding="utf-8", errors="replace")
@@ -207,7 +204,7 @@ def tool_version(command: str, path_prepend: list[str]) -> str | None:
     if path_prepend:
         env["PATH"] = ":".join(path_prepend + [env.get("PATH", "")])
     try:
-        result = subprocess.run(["bash", "-c", command], text=True, capture_output=True, timeout=30, env=env, check=False)
+        result = subprocess.run([shell(), "-c", command], text=True, capture_output=True, timeout=30, env=env, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout.strip() or None if result.returncode == 0 else None
@@ -361,15 +358,9 @@ def find_dep_dirs(directory: Path, names: list[str], family: str) -> list[str]:
     return sorted(found)
 
 
-@contextmanager
-def entry_lock(key_dir: Path) -> Iterator[None]:
+def entry_lock(key_dir: Path) -> ContextManager[None]:
     key_dir.parent.mkdir(parents=True, exist_ok=True)
-    with open(str(key_dir) + ".lock", "w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    return file_lock(Path(str(key_dir) + ".lock"))
 
 
 def entry_ready(key_dir: Path) -> dict[str, Any] | None:

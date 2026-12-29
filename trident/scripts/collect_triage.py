@@ -523,7 +523,7 @@ def impact_candidates(repo: Path, args: argparse.Namespace, manifest: list[dict[
     results = []
     for item in ranked[:IMPACT_SYMBOL_LIMIT]:
         found = run(repo, "rg", "-l", "-w", "-F", "--hidden", *globs, "--", item["symbol"], ".", timeout=30)
-        files = sorted(path.removeprefix("./") for path in lines(found)) if found["code"] in (0, 1) else []
+        files = sorted(Path(path).as_posix() for path in lines(found)) if found["code"] in (0, 1) else []
         if found["code"] not in (0, 1):
             errors.append({**found, "stdout": ""})
         outside = [path for path in files if path not in changed_paths and path.lower().endswith(USAGE_SUFFIXES)]

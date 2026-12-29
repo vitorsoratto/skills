@@ -585,7 +585,8 @@ def main() -> int:
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from run_ledger import sign_envelope, verify_envelope
+    from run_ledger import print_utf8, sign_envelope, verify_envelope
+    print_utf8()
 
     parser = argparse.ArgumentParser(description="Finalize a Trident envelope (proof gate, IDs, completion, verdict, rendering, signature), or verify a signed one.")
     parser.add_argument("command", choices=("finalize", "verify"))

@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from run_ledger import record_replay, shell  # noqa: E402
+from run_ledger import TEXT, record_replay, run_bash  # noqa: E402
 
 SCHEMA_VERSION = "trident-replay-v1"
 EXCERPT_CHARS = 4000
@@ -64,10 +64,10 @@ DEFAULT_TIMEOUT = 300
 def is_detached_worktree(path: Path) -> tuple[bool, str]:
     if not path.is_dir():
         return False, f"{path} is not a directory"
-    inside = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=path, text=True, capture_output=True, check=False)
+    inside = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=path, **TEXT, capture_output=True, check=False)
     if inside.returncode != 0 or inside.stdout.strip() != "true":
         return False, f"{path} is not a git worktree"
-    branch = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=path, text=True, capture_output=True, check=False)
+    branch = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=path, **TEXT, capture_output=True, check=False)
     if branch.returncode == 0:
         return False, f"{path} has branch {branch.stdout.strip()} checked out; replay only runs in detached disposable worktrees"
     return True, "detached"
@@ -119,7 +119,7 @@ def text(value: Any) -> str:
 def run_shell(command: str, cwd: Path, timeout: int, side: str) -> dict[str, Any]:
     env = {**os.environ, "TRIDENT_SIDE": side, "CI": os.environ.get("CI", "1"), "PYTHONDONTWRITEBYTECODE": "1"}
     try:
-        result = subprocess.run([shell(), "-c", command], cwd=cwd, text=True, capture_output=True, timeout=timeout, env=env, check=False)
+        result = run_bash(command, timeout, cwd=cwd, env=env)
     except subprocess.TimeoutExpired as exc:
         return {"outcome": "timeout", "exit_code": None, "output": text(exc.stdout) + text(exc.stderr)}
     return {"outcome": "pass" if result.returncode == 0 else "fail", "exit_code": result.returncode, "output": result.stdout + result.stderr}
@@ -151,7 +151,7 @@ def run_side(proof: dict[str, Any], side: str, worktree: Path, proof_root: Path)
         result = run_shell(str(recipe.get("command") or ""), cwd, timeout, side)
     finally:
         remove_files(placed)
-    residue = subprocess.run(["git", "-c", "core.quotePath=false", "status", "--porcelain"], cwd=worktree, text=True, capture_output=True, check=False).stdout.splitlines()
+    residue = subprocess.run(["git", "-c", "core.quotePath=false", "status", "--porcelain"], cwd=worktree, **TEXT, capture_output=True, check=False).stdout.splitlines()
     signature = (recipe.get("expect") or {}).get("failure_signature")
     signature_matched = bool(signature and re.search(signature, result["output"], flags=re.MULTILINE))
     matches = result["outcome"] == expect and (expect != "fail" or signature_matched)
@@ -168,7 +168,7 @@ def run_side(proof: dict[str, Any], side: str, worktree: Path, proof_root: Path)
 
 def git_apply(worktree: Path, patch: Path, reverse: bool = False) -> tuple[bool, str]:
     command = ["git", "apply", "--whitespace=nowarn"] + (["-R"] if reverse else []) + [str(patch)]
-    result = subprocess.run(command, cwd=worktree, text=True, capture_output=True, check=False)
+    result = subprocess.run(command, cwd=worktree, **TEXT, capture_output=True, check=False)
     return result.returncode == 0, (result.stdout + result.stderr)[-EXCERPT_CHARS:]
 
 

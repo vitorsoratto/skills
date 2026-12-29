@@ -13,9 +13,12 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Iterable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_ledger import TEXT  # noqa: E402
 
 SCHEMA_VERSION = "trident-triage-v2"
 COMMAND_TIMEOUT = 20
@@ -31,7 +34,7 @@ def run(repo: Path, *command: str, timeout: int = COMMAND_TIMEOUT) -> dict[str, 
             command,
             cwd=repo,
             stdin=subprocess.DEVNULL,
-            text=True,
+            **TEXT,
             capture_output=True,
             timeout=timeout,
             check=False,

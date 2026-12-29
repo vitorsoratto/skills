@@ -42,10 +42,11 @@ from pathlib import Path
 from typing import Any, Callable, ContextManager
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from run_ledger import file_lock, run_exec, shell  # noqa: E402
+from run_ledger import TEXT, WINDOWS, file_lock, run_bash, run_exec  # noqa: E402
 
 SCHEMA_VERSION = "trident-env-v1"
 DEFAULT_TIMEOUT = 1200
+PYTHON = shlex.quote(Path(sys.executable).as_posix()) if WINDOWS else "python3"  # Windows has no python3
 
 JS_LOCKFILES = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock")
 JS_MANAGER = {"package-lock.json": "npm", "pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn"}
@@ -90,6 +91,8 @@ def platform_tag() -> str:
 
 def shell_prefix(path_prepend: list[str], env: dict[str, str]) -> str:
     parts = []
+    if WINDOWS:  # the ":" of C:\... would split the entry in bash; it reads /C/...
+        path_prepend = [re.sub(r"^(\w):", r"/\1", Path(entry).as_posix()) for entry in path_prepend]
     if path_prepend:
         parts.append("export PATH=" + shlex.quote(":".join(path_prepend)) + ':"$PATH"')
     for key, value in sorted(env.items()):
@@ -99,7 +102,7 @@ def shell_prefix(path_prepend: list[str], env: dict[str, str]) -> str:
 
 def default_runner(command: str, cwd: Path, label: str) -> dict[str, Any]:
     try:
-        result = subprocess.run([shell(), "-c", command], cwd=cwd, text=True, capture_output=True, timeout=DEFAULT_TIMEOUT, check=False)
+        result = run_bash(command, DEFAULT_TIMEOUT, cwd=cwd)
     except subprocess.TimeoutExpired as exc:
         return {"exit_code": None, "output": f"timeout after {DEFAULT_TIMEOUT}s: {exc}", "exec_id": None}
     return {"exit_code": result.returncode, "output": result.stdout + result.stderr, "exec_id": None}
@@ -199,12 +202,12 @@ def resolve_js_manager(manager: str, declared: str, candidates: list[Path]) -> t
     return (candidates[0] if candidates else None), "", f"{manager} not found in any matching Node install or PATH"
 
 
-def tool_version(command: str, path_prepend: list[str]) -> str | None:
+def tool_version(command: str, path_prepend: list[str], timeout: int = 30) -> str | None:
     env = dict(os.environ)
     if path_prepend:
-        env["PATH"] = ":".join(path_prepend + [env.get("PATH", "")])
+        env["PATH"] = os.pathsep.join(path_prepend + [env.get("PATH", "")])
     try:
-        result = subprocess.run([shell(), "-c", command], text=True, capture_output=True, timeout=30, env=env, check=False)
+        result = run_bash(command, timeout, env=env)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout.strip() or None if result.returncode == 0 else None
@@ -241,7 +244,7 @@ def _python_plan(directory: Path) -> dict[str, Any] | None:
     if requirements:
         installs = " ".join(f"-r {shlex.quote(name)}" for name in requirements)
         return {"manager": "pip", "lockfile": requirements[0], "lockfiles": requirements,
-                "command": f"python3 -m venv .venv && .venv/bin/python -m pip install --disable-pip-version-check -q {installs}"}
+                "command": f"{PYTHON} -m venv .venv && .venv/{'Scripts' if WINDOWS else 'bin'}/python -m pip install --disable-pip-version-check -q {installs}"}
     return None
 
 
@@ -260,7 +263,8 @@ def _plan_for(directory: Path, root: Path) -> dict[str, Any] | None:
                 "dep_dirs": [], "family": "dart", "notes": ["PUB_CACHE is shared; no per-worktree cache"]}
     plan = _python_plan(directory)
     if plan:
-        plan.update({"dep_dirs": [".venv"], "family": "python", "notes": []})
+        plan.update({"dep_dirs": [".venv"], "family": "python",
+                     "notes": ["venv not cached: its Windows launchers hold absolute paths"] if WINDOWS else []})
         return plan
     return None
 
@@ -332,7 +336,7 @@ def clone_tree(source: Path, dest: Path, strategies: list[list[str]] | None = No
                 return "clonefile"
             shutil.rmtree(dest, ignore_errors=True)
             continue
-        result = subprocess.run([*strategy, str(source), str(dest)], text=True, capture_output=True, check=False)
+        result = subprocess.run([*strategy, str(source), str(dest)], **TEXT, capture_output=True, check=False)
         if result.returncode == 0:
             return " ".join(strategy)
         shutil.rmtree(dest, ignore_errors=True)
@@ -427,17 +431,17 @@ def prepare_one(plan: dict[str, Any], root: Path, runner: Runner, nvm_dir: Path,
         toolchain = tool_version("node --version", path_prepend)
         report["node"] = {"version": toolchain, "requested": spec, "source": source, "bin": str(node_bin) if node_bin else None}
     elif plan["family"] == "python":
-        toolchain = tool_version("python3 --version", path_prepend)
+        toolchain = tool_version(f"{PYTHON} --version", path_prepend)
     prefix = shell_prefix(path_prepend, plan.get("env") or {})
     command = prefix + plan["command"]
-    cacheable = bool(plan.get("dep_dirs"))
+    cacheable = bool(plan.get("dep_dirs")) and not (WINDOWS and plan["family"] == "python")
 
     def finish(**extra: Any) -> dict[str, Any]:
         report.update(extra)
         report["seconds"] = round(time.monotonic() - started, 2)
         return report
 
-    if cacheable and any((directory / name).exists() for name in plan["dep_dirs"]):
+    if any((directory / name).exists() for name in plan.get("dep_dirs") or []):
         return finish(cache="present", notes=report["notes"] + ["dependency directory already present; left as is"])
     key_dir = None
     if cacheable:

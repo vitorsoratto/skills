@@ -25,6 +25,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_ledger import TEXT  # noqa: E402
 
 SCHEMA_VERSION = "trident-system-map-v1"
 SECTIONS: tuple[tuple[str, str, str], ...] = (
@@ -38,7 +40,7 @@ SECTIONS: tuple[tuple[str, str, str], ...] = (
 
 def git(repo: Path, *args: str) -> tuple[int, str]:
     try:
-        result = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=repo, text=True, capture_output=True, timeout=20, check=False)
+        result = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=repo, **TEXT, capture_output=True, timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 1, str(exc)
     return result.returncode, result.stdout.strip()

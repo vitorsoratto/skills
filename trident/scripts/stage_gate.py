@@ -26,7 +26,7 @@ from review_state import (  # noqa: E402
     failed_proofs_without_result,
     valid_execution_blocker,
 )
-from run_ledger import exec_entries, proof_exec_problems, record_gate, recipe_hash, replay_records, unprepared_replay_problem, fix_check_problem  # noqa: E402
+from run_ledger import exec_entries, print_utf8, proof_exec_problems, record_gate, recipe_hash, replay_records, unprepared_replay_problem, fix_check_problem  # noqa: E402
 
 
 def load(path: Path | None) -> dict[str, Any]:
@@ -215,6 +215,7 @@ def gate_replay(
 
 
 def main() -> int:
+    print_utf8()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=("context", "plan", "prove", "replay"))
     parser.add_argument("--run-dir", type=Path, required=True, help="the review's $RUN_DIR; holds the Run Ledger")

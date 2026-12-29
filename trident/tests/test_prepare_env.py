@@ -171,6 +171,7 @@ class CacheTests(unittest.TestCase):
         prepare(self.b, runner=installer, cache_dir=self.cache, nvm_dir=self.nvm)
         self.assertTrue((self.b / "packages" / "web" / "node_modules" / "b.js").is_file())
 
+    @unittest.skipIf(sys.platform == "win32", "venvs are not cached on Windows")
     def test_venv_hit_repoints_console_script_shebangs(self) -> None:
         for wt in (self.a, self.b):
             (wt / "package-lock.json").unlink()
@@ -189,7 +190,7 @@ class CacheTests(unittest.TestCase):
         installer = FakeInstaller()
         report = self.run_prepare(self.a, installer)
         self.assertEqual(report["node"]["version"], "v99.1.0")
-        self.assertIn(str(node.parent), installer.calls[0][0])
+        self.assertIn(prepare_env.shell_prefix([str(node.parent)], {}), installer.calls[0][0])
 
     def test_run_dir_records_install_in_the_ledger(self) -> None:
         run_dir = Path(self.tmp.name) / "run"
